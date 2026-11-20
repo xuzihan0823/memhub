@@ -120,6 +120,47 @@ function isMemoryRelPath(relPath) {
   return norm === '.memory' || norm.startsWith('.memory/') || norm.includes('/.memory/');
 }
 
+function listWorktrees(repoDir) {
+  try {
+    const raw = execFileSync('git', ['-C', repoDir, 'worktree', 'list', '--porcelain'], {
+      encoding: 'utf8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const paths = raw.split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9).trim()).filter(Boolean);
+    return { raw, paths };
+  } catch {
+    return { raw: '', paths: [] };
+  }
+}
+
+function worktreeModifiedSince(wtDir, sinceMs) {
+  if (!wtDir || !sinceMs || !fs.existsSync(wtDir)) return false;
+  try {
+    const statusRaw = execFileSync('git', ['-C', wtDir, 'status', '--porcelain', '--untracked-files=normal'], {
+      encoding: 'utf8',
+      timeout: 1500,
+      maxBuffer: 2 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    for (const line of statusRaw.split('\n')) {
+      if (!line) continue;
+      const rel = line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop().trim();
+      if (!rel || isMemoryRelPath(rel)) continue;
+      const abs = path.join(wtDir, rel);
+      try {
+        if (fs.statSync(abs).mtimeMs >= sinceMs - 1000) return true;
+      } catch {
+        // deleted file inside touched worktree
+        if (line.slice(0, 2).includes('D')) return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 function workspaceSignature(repoDir) {
   if (!repoDir || !fs.existsSync(repoDir)) return null;
   try {
@@ -129,6 +170,12 @@ function workspaceSignature(repoDir) {
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     if (!top) return null;
+    const headSha = execFileSync('git', ['-C', top, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const { raw: wtRaw } = listWorktrees(top);
     const statusRaw = execFileSync('git', ['-C', top, 'status', '--porcelain', '--untracked-files=normal'], {
       encoding: 'utf8',
       timeout: 1500,
@@ -136,6 +183,7 @@ function workspaceSignature(repoDir) {
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const hash = crypto.createHash('sha1');
+    hash.update(headSha + '\n' + wtRaw + '\n');
     const trackedPaths = [];
     for (const line of statusRaw.split('\n')) {
       if (!line) continue;
@@ -197,6 +245,7 @@ function inspectCodexTurnActivity({ transcriptPath, offset = 0, stores, turnStar
   let memoryWritten = false;
   let handoffTouched = false;
   let wroteFromTranscript = false;
+  const callArgs = [];
   const endOffset = transcriptSize(transcriptPath);
 
   if (transcriptPath && typeof transcriptPath === 'string' && endOffset > offset) {
@@ -222,6 +271,7 @@ function inspectCodexTurnActivity({ transcriptPath, offset = 0, stores, turnStar
         if (!['function_call', 'custom_tool_call', 'mcp_tool_call'].includes(p.type)) continue;
         const name = String(p.name || '');
         const rawArgs = String(p.arguments || p.input || '');
+        if (rawArgs) callArgs.push(rawArgs);
         if (/memory_propose$|memory_forget$|_propose$|_forget$/.test(name)) {
           memoryWritten = true;
           if (rawArgs.includes('handoff')) handoffTouched = true;
@@ -249,7 +299,7 @@ function inspectCodexTurnActivity({ transcriptPath, offset = 0, stores, turnStar
     }
   }
 
-  return { memoryWritten, handoffTouched, wroteFromTranscript, endOffset };
+  return { memoryWritten, handoffTouched, wroteFromTranscript, touchedText: callArgs.join('\n'), endOffset };
 }
 
 function contextOutput(eventName, text) {
@@ -408,6 +458,15 @@ async function runHook({ event, payload = {}, flags = {}, host = '', homeDir, gl
       currentSig = workspaceSignature(cwd);
       if (state.workspaceSig && currentSig && currentSig !== state.workspaceSig) {
         state.wrote = true;
+      }
+      if (!state.wrote && activity.touchedText && state.turnStartedAt > 0) {
+        const { paths: wtPaths } = listWorktrees(cwd);
+        for (const wt of wtPaths) {
+          if (activity.touchedText.includes(wt) && worktreeModifiedSince(wt, state.turnStartedAt)) {
+            state.wrote = true;
+            break;
+          }
+        }
       }
       state.turnTranscriptOffset = activity.endOffset;
       state.turnStartedAt = Date.now();

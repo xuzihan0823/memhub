@@ -772,6 +772,23 @@ test('hook: Codex code_mode prompts use mcp__memhub__ tools and Stop detects git
     assert.equal(stopBlocked.decision, 'block');
     assert.match(stopBlocked.reason, /tools\.mcp__memhub__memory_propose/);
 
+    // Turn where code_mode commits changes (so working tree becomes clean again) MUST still trigger Stop block
+    await run('UserPromptSubmit', { prompt: '提交这一版' });
+    execFileSync('git', ['-C', repoDir, 'add', 'app.js'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'update app'], { stdio: 'ignore' });
+    assert.equal(JSON.parse(await run('Stop', { stop_hook_active: false })).decision, 'block');
+
+    // Turn where edits happen inside a linked git worktree (dirty or committed) MUST trigger Stop block
+    const wtDir = fs.realpathSync(base) + '/wt-feature';
+    execFileSync('git', ['-C', repoDir, 'worktree', 'add', '-b', 'feat/wt', wtDir], { stdio: 'ignore' });
+    await run('UserPromptSubmit', { prompt: '在 worktree 里改文件' });
+    await fsp.writeFile(path.join(wtDir, 'app.js'), 'const v = 99;\n');
+    await fsp.appendFile(rollout, JSON.stringify({
+      type: 'response_item',
+      payload: { type: 'custom_tool_call', name: 'exec', input: `tools.exec_command({ workdir: "${wtDir}", cmd: "echo ok" })` },
+    }) + '\n');
+    assert.equal(JSON.parse(await run('Stop', { stop_hook_active: false })).decision, 'block');
+
     // Turn where code_mode exec edits app.js AND calls tools.mcp__memhub__memory_propose(handoff) should NOT block
     await run('UserPromptSubmit', { prompt: '改完并更新交接' });
     await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 4;\n');

@@ -188,7 +188,7 @@ test('cli setup: sandboxed agent detection, backup, install, and uninstall', asy
     await fsp.mkdir(path.join(homeDir, '.claude'), { recursive: true });
     await fsp.writeFile(path.join(homeDir, '.claude', 'settings.json'), '{"model":"sonnet"}\n');
     await fsp.mkdir(path.join(homeDir, '.codex'), { recursive: true });
-    await fsp.writeFile(path.join(homeDir, '.codex', 'config.toml'), 'model = "gpt-5"\n');
+    await fsp.writeFile(path.join(homeDir, '.codex', 'config.toml'), 'model = "gpt-5"\n', { mode: 0o600 });
 
     const detected = detectAgents(homeDir);
     assert.equal(detected.find(a => a.id === 'claude').installed, true);
@@ -202,6 +202,7 @@ test('cli setup: sandboxed agent detection, backup, install, and uninstall', asy
     assert.ok(Array.isArray(claudeCfg.hooks.UserPromptSubmit));
 
     const codexToml = fs.readFileSync(path.join(homeDir, '.codex', 'config.toml'), 'utf8');
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(homeDir, '.codex', 'config.toml')).mode & 0o777, 0o600);
     assert.match(codexToml, /\[mcp_servers\.memhub\]/);
     const codexHooksPath = path.join(homeDir, '.codex', 'hooks.json');
     const codexHooks = JSON.parse(fs.readFileSync(codexHooksPath, 'utf8'));

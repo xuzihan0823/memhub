@@ -46,7 +46,7 @@ function detectAgents(homeDir = os.homedir(), env = process.env) {
       name: 'Codex CLI',
       dir: codexDir,
       configPath: path.join(codexDir, 'config.toml'),
-      kind: 'mcp+rules',
+      kind: 'hook+mcp+rules',
     },
     {
       id: 'cursor',
@@ -88,7 +88,12 @@ function detectAgents(homeDir = os.homedir(), env = process.env) {
 async function writeAtomic(filePath, content) {
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.memhub-${process.pid}-${Date.now()}.tmp`;
-  await fsp.writeFile(tmp, content, 'utf8');
+  const stat = await fsp.stat(filePath).catch(err => {
+    if (err.code !== 'ENOENT') throw err;
+    return null;
+  });
+  await fsp.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx', mode: stat ? stat.mode & 0o777 : 0o600 });
+  if (stat) await fsp.chmod(tmp, stat.mode & 0o777);
   await fsp.rename(tmp, filePath);
 }
 

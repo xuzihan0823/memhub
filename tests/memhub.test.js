@@ -732,6 +732,63 @@ test('hook: Codex apply_patch marks edits and rollout transcripts provide previo
   }
 });
 
+test('hook: Codex code_mode prompts use mcp__memhub__ tools and Stop detects git workspace changes + rollout writes', async () => {
+  const { execFileSync } = require('node:child_process');
+  const { base, homeDir, globalDir, repoDir } = await makeTempWorkspace();
+  const cacheDir = path.join(base, 'cache');
+  const rollout = path.join(base, 'rollout.jsonl');
+  const run = (event, payload) => runHook({
+    event,
+    host: 'codex',
+    payload: { cwd: repoDir, session_id: 'cx-code-mode', transcript_path: rollout, ...payload },
+    homeDir,
+    globalDir,
+    cacheDir,
+    fetchImpl: null,
+  });
+  try {
+    execFileSync('git', ['-C', repoDir, 'init'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', repoDir, 'config', 'user.name', 'Test'], { stdio: 'ignore' });
+    await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 1;\n');
+    execFileSync('git', ['-C', repoDir, 'add', 'app.js'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'init'], { stdio: 'ignore' });
+    // Pre-existing dirty file before session turn starts
+    await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 2;\n');
+    await fsp.writeFile(rollout, '');
+
+    const start = JSON.parse(await run('SessionStart', { source: 'startup' }));
+    assert.match(start.hookSpecificOutput.additionalContext, /tools\.mcp__memhub__memory_propose/);
+    assert.match(start.hookSpecificOutput.additionalContext, /mcp__memhub__memory_load/);
+
+    // Pure chat on already-dirty repo should NOT trigger Stop block
+    await run('UserPromptSubmit', { prompt: '这段逻辑什么意思' });
+    assert.deepEqual(JSON.parse(await run('Stop', { stop_hook_active: false })), {});
+
+    // Turn where code_mode exec edits app.js without calling apply_patch MUST trigger Stop block
+    await run('UserPromptSubmit', { prompt: '再改一版' });
+    await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 3;\n');
+    const stopBlocked = JSON.parse(await run('Stop', { stop_hook_active: false }));
+    assert.equal(stopBlocked.decision, 'block');
+    assert.match(stopBlocked.reason, /tools\.mcp__memhub__memory_propose/);
+
+    // Turn where code_mode exec edits app.js AND calls tools.mcp__memhub__memory_propose(handoff) should NOT block
+    await run('UserPromptSubmit', { prompt: '改完并更新交接' });
+    await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 4;\n');
+    await fsp.appendFile(rollout, JSON.stringify({
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        name: 'exec',
+        input: 'await tools.mcp__memhub__memory_propose({ items: [{ scope: "handoff", task: "t1", title: "progress", content: "done" }] });',
+      },
+    }) + '\n');
+    assert.deepEqual(JSON.parse(await run('Stop', { stop_hook_active: false })), {});
+  } finally {
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+});
+
 test('cli setup: uninstall removes only memhub entries and keeps later user edits', async () => {
   const { base, homeDir } = await makeTempWorkspace();
   try {

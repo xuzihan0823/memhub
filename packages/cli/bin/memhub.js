@@ -47,7 +47,7 @@ async function readStdinText(timeoutMs = 3000) {
   });
 }
 
-async function handleHook(flags) {
+async function handleHook(flags, host = '') {
   const raw = await readStdinText();
   let payload = {};
   try {
@@ -57,7 +57,7 @@ async function handleHook(flags) {
   }
   const event = String(flags.event || payload.hook_event_name || 'UserPromptSubmit');
   try {
-    process.stdout.write(await runHook({ event, payload, flags }));
+    process.stdout.write(await runHook({ event, payload, flags, host }));
   } catch (err) {
     process.stderr.write(`memhub hook ${event} failed: ${err?.message || err}\n`);
     process.stdout.write('{}');
@@ -81,7 +81,7 @@ async function main() {
   }
 
   if (cmd === 'hook') {
-    await handleHook(flags);
+    await handleHook(flags, positional[1] || '');
     return;
   }
 

@@ -185,10 +185,11 @@ const SELF_CHECK_MARKER = '[memhub:self-check]';
 
 function selfCheckPrompt(propose = 'memory_propose') {
   return [
-    `${SELF_CHECK_MARKER} MemHub 记忆自检：回看自上一次记忆自检以来的对话，判断是否有需要保存或整理的内容。`,
+    `${SELF_CHECK_MARKER} MemHub 记忆自检：回看自上一次记忆自检以来的对话，主动挑出值得沉淀的内容并写入。`,
     `长期记忆用 ${propose} 写入：${MEMORY_WRITE_RULES}`,
-    '任务进度、待办和阻塞写 scope="handoff" 交接单（固定 task 键，按目标/进度/验收标准/下一步书写）；只是一次性小问答就不写。',
-    '已有记忆已覆盖的结论不要重复提交；若已有记忆与新事实矛盾或过时，用同标题覆盖、在 supersedes 填入旧条目 ID/短引用，或调用 forget(deprecate) 废弃旧条目。没有需要保存或修改的内容时，只回复“无需记录”，不要复述本轮工作。',
+    `典型值得写的场景（有一条就写）：合入了 PR、实现了新功能、修了 bug、发现了环境坑、做出了架构或技术决策、确认了用户偏好或纠正了原有认知。`,
+    '任务进度、待办和阻塞写 scope="handoff" 交接单（固定 task 键，按目标/进度/验收标准/下一步书写）；只是一次性小问答可以跳过。',
+    '已有记忆已覆盖的结论不要重复提交；若已有记忆与新事实矛盾或过时，用同标题覆盖、在 supersedes 填入旧条目 ID/短引用，或调用 forget(deprecate) 废弃旧条目。确实没有任何值得写的内容时，直接回答用户，不要另起一条说"无需记录"。',
   ].join('\n');
 }
 

@@ -765,20 +765,30 @@ test('hook: Codex code_mode prompts use mcp__memhub__ tools and Stop detects git
     await run('UserPromptSubmit', { prompt: '这段逻辑什么意思' });
     assert.deepEqual(JSON.parse(await run('Stop', { stop_hook_active: false })), {});
 
-    // Turn where code_mode exec edits app.js without calling apply_patch MUST trigger Stop block
+    // Turn where code_mode exec edits app.js without calling apply_patch:
+    // Codex path no longer blocks; it marks compactPending so the next UserPromptSubmit injects <memory-nudge>.
     await run('UserPromptSubmit', { prompt: '再改一版' });
     await fsp.writeFile(path.join(repoDir, 'app.js'), 'const v = 3;\n');
-    const stopBlocked = JSON.parse(await run('Stop', { stop_hook_active: false }));
-    assert.equal(stopBlocked.decision, 'block');
-    assert.match(stopBlocked.reason, /tools\.mcp__memhub__memory_propose/);
-
-    // Turn where code_mode commits changes (so working tree becomes clean again) MUST still trigger Stop block
+    const stopSilent = JSON.parse(await run('Stop', { stop_hook_active: false }));
+    assert.deepEqual(stopSilent, {});
+    const cacheState = JSON.parse(fs.readFileSync(fs.readdirSync(cacheDir).map(f => path.join(cacheDir, f))[0], 'utf8'));
+    assert.equal(cacheState.compactPending, true);
+    assert.equal(cacheState.turnsSinceSelfCheck, 0);
+    // The next user turn MUST carry a <memory-nudge> with reason=compact and the code_mode tool hint
+    const nudgeOut = JSON.parse(await run('UserPromptSubmit', { prompt: '继续做' }));
+    assert.match(nudgeOut.hookSpecificOutput.additionalContext, /<memory-nudge/);
+    assert.match(nudgeOut.hookSpecificOutput.additionalContext, /上下文压缩/);
+    assert.match(nudgeOut.hookSpecificOutput.additionalContext, /tools\.mcp__memhub__memory_propose/);
+    // Turn where code_mode commits (working tree becomes clean) must still mark compactPending
     await run('UserPromptSubmit', { prompt: '提交这一版' });
     execFileSync('git', ['-C', repoDir, 'add', 'app.js'], { stdio: 'ignore' });
     execFileSync('git', ['-C', repoDir, 'commit', '-m', 'update app'], { stdio: 'ignore' });
-    assert.equal(JSON.parse(await run('Stop', { stop_hook_active: false })).decision, 'block');
+    const stopCommit = JSON.parse(await run('Stop', { stop_hook_active: false }));
+    assert.deepEqual(stopCommit, {});
+    const stateAfterCommit = JSON.parse(fs.readFileSync(fs.readdirSync(cacheDir).map(f => path.join(cacheDir, f))[0], 'utf8'));
+    assert.equal(stateAfterCommit.compactPending, true);
 
-    // Turn where edits happen inside a linked git worktree (dirty or committed) MUST trigger Stop block
+    // Turn where edits happen inside a linked git worktree must also mark compactPending
     const wtDir = fs.realpathSync(base) + '/wt-feature';
     execFileSync('git', ['-C', repoDir, 'worktree', 'add', '-b', 'feat/wt', wtDir], { stdio: 'ignore' });
     await run('UserPromptSubmit', { prompt: '在 worktree 里改文件' });
@@ -787,7 +797,10 @@ test('hook: Codex code_mode prompts use mcp__memhub__ tools and Stop detects git
       type: 'response_item',
       payload: { type: 'custom_tool_call', name: 'exec', input: `tools.exec_command({ workdir: "${wtDir}", cmd: "echo ok" })` },
     }) + '\n');
-    assert.equal(JSON.parse(await run('Stop', { stop_hook_active: false })).decision, 'block');
+    const stopWt = JSON.parse(await run('Stop', { stop_hook_active: false }));
+    assert.deepEqual(stopWt, {});
+    const stateAfterWt = JSON.parse(fs.readFileSync(fs.readdirSync(cacheDir).map(f => path.join(cacheDir, f))[0], 'utf8'));
+    assert.equal(stateAfterWt.compactPending, true);
 
     // Turn where code_mode exec edits app.js AND calls tools.mcp__memhub__memory_propose(handoff) should NOT block
     await run('UserPromptSubmit', { prompt: '改完并更新交接' });

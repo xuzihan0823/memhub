@@ -479,14 +479,16 @@ async function runHook({ event, payload = {}, flags = {}, host = '', homeDir, gl
       ...state,
       wrote: false,
       ...(codex ? { workspaceSig: currentSig } : {}),
-      ...(due ? { turnsSinceSelfCheck: 0, compactPending: false } : {}),
+      // Codex: don't block (causes visible user-role re-run); instead mark compactPending
+      // so the next UserPromptSubmit injects a silent <memory-nudge>.
+      ...(due && codex ? { compactPending: true, turnsSinceSelfCheck: 0 } : {}),
+      ...(due && !codex ? { turnsSinceSelfCheck: 0, compactPending: false } : {}),
     });
-    if (due) {
-      const prompt = core.selfCheckPrompt(codex ? CODEX_TOOLS.propose : undefined);
-      const hint = codex ? `${CODEX_CODE_MODE_SHORT_NOTE}\n` : '';
+    if (due && !codex) {
+      const prompt = core.selfCheckPrompt();
       return JSON.stringify({
         decision: 'block',
-        reason: `${prompt}\n${hint}本轮修改了文件但还没有更新任务交接单；任务未完成时请先提交 scope="handoff" 交接单。`,
+        reason: `${prompt}\n本轮修改了文件但还没有更新任务交接单；任务未完成时请先提交 scope="handoff" 交接单。`,
         ...(notes.length ? { systemMessage: notes.join('\n') } : {}),
       });
     }

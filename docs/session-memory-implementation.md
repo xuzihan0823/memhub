@@ -43,7 +43,8 @@
 - [ ] 核实真实 PI 消息 ID、时间戳和子代理标识。若宿主只提供无 ID、无时间戳的增量消息，当前内容标识无法完全区分重复的相同文本；不能据此宣称无遗漏。
 - [ ] 在真实配置的摘要通道验证超时与错误状态，以及真实宿主后台任务取消后的补偿；基础原文恢复无需该通道。
 - [ ] Claude Code：增加完整 transcript 标准化采集（不能复用长期复盘的截断输入），接通 `UserPromptSubmit` / `Stop` / `SessionEnd`，执行 PI → Claude → PI 双向自动续聊。
-- [ ] Codex：建立独立原生插件目录、Hooks、MCP 和 Skill；使用隔离的 `CODEX_HOME` 验证 CLI Hook 信任、输入格式和 transcript 缺口；桌面端另测，不把 CLI 支持外推到桌面。
+- [x] Codex：Hooks + MCP 已接入；2026-11-22 增加 rollout 会话采集，`UserPromptSubmit` / `Stop` 保留 user/assistant 与工具记录，过滤 developer、AGENTS.md/环境注入、reasoning 和 `item_completed` 重复项，以 `codex` 来源按记录 ID 去重。验证：49 项测试（48 通过、1 跳过）；真实 rollout 试采 446 条（user 8 / assistant 25 / tool 413），注入内容未泄露。桌面端未单独验收。
+- [ ] Codex：建立独立原生插件目录和 Skill；使用隔离的 `CODEX_HOME` 验证 CLI Hook 信任与 transcript 缺口；桌面端另测，不把 CLI 支持外推到桌面。
 - [ ] Cursor / Pi CLI / DSH：当前仅有 MCP 主动会话接口或文件兼容，自动采集能力需按实际宿主接口核实。既有历史导入需明确操作，不自动批量执行。
 
 这些未勾选项是原设计后续交付与真实宿主验收项，不能将本记录解读为整套方案已通过。

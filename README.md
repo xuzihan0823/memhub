@@ -52,7 +52,7 @@ MemHub 不额外调用复盘模型，也不在聊天界面额外插入自检气�
 
 - **Claude Code**：`UserPromptSubmit` 在达到步数间隔或 `PreCompact` 压缩后注入 `<memory-nudge>`；`Stop` 仅在本轮改过文件却未更新交接单时提醒，普通聊天不再拦截。
 - **PI-Desktop**：插件在 `before_provider_request` 中达到步数间隔或 `session_compact` 后注入 `<memory-nudge>`；主动调用 `propose` / `forget` 会重置计数，`<memory-nudge>` 不会写入会话记录。
-- **Codex**（CLI 0.162+，需开启 `hooks` 功能）：与 Claude Code 同一套 Hook 逻辑，`UserPromptSubmit` 按间隔或 `PreCompact` 后注入 `<memory-nudge>`；`apply_patch` 改过文件却未更新交接单时由 `Stop` 提醒。
+- **Codex**（CLI 0.162+，需开启 `hooks` 功能）：与 Claude Code 同一套 Hook 逻辑，`UserPromptSubmit` 按间隔或 `PreCompact` 后注入 `<memory-nudge>`；`apply_patch` 改过文件却未更新交接单时由 `Stop` 提醒。`UserPromptSubmit` 和 `Stop` 还会从 rollout 采集会话记录。
 - **Cursor / Pi CLI**：当前没有接入 Hook，仍依赖 Agent 主动调用 `memory_propose`。
 
 默认开启；在全局 `config.json` 中设置 `"selfCheck": { "enabled": false }`，或设置 `MEMHUB_SELF_CHECK=0` 即可关闭。
@@ -61,6 +61,8 @@ MemHub 不额外调用复盘模型，也不在聊天界面额外插入自检气�
 
 PI-Desktop 在请求前保存可取得的消息，在 `agent_end` 等待本轮基础落盘，`session_shutdown` 补存；保存不依赖任何模型。新会话启动时恢复同一工作区最近的其他主会话，注入独立的 `<memory-session>` 块，标明来源 Agent、时间、序号和摘要覆盖范围，并将来源固定到本次会话。后台摘要未完成或失败时仍能读取已保存原话。此自动流程已通过扩展事件测试，真实桌面端双窗口验收仍待执行。
 插件实现入口与 bundled core 使用版本化路径（当前 `extension-0.3.6.js`、`core/0.3.6/src/`）：PI 0.22.0 会按入口路径缓存旧模块，同路径重装后仍会运行旧代码。测试包含直接使用 PI 0.22.0 加载器的缓存复现、保存/恢复，以及隐形 `<memory-nudge>` 注入；完整桌面 UI 验收仍待安装新版后执行。
+
+Codex 的 `UserPromptSubmit` 和 `Stop` Hook 会读取完整 rollout，保留 user/assistant 消息和工具调用/结果，过滤 developer 角色、AGENTS.md 与环境注入、reasoning 和 `item_completed` 重复项，以 `origin_agent: codex` 写入当前项目；重复事件按记录 ID 去重。Codex 侧目前只自动保存，尚未在 `SessionStart` 自动注入上一会话。
 
 会话日志不进入长期目录、搜索或 Inbox；在 A 中讨论 B 的对话仍保存到 A。B 的当前阶段继续由 Agent 通过 `cwd` 指向 B 的交接工具维护。既有聊天不会自动批量导入。
 

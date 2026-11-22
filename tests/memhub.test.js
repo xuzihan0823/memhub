@@ -819,6 +819,56 @@ test('hook: Codex code_mode prompts use mcp__memhub__ tools and Stop detects git
   }
 });
 
+test('hook: Codex rollout capture on UserPromptSubmit and Stop', async () => {
+  const { base, homeDir, globalDir, repoDir } = await makeTempWorkspace();
+  const cacheDir = path.join(base, 'cache');
+  const rollout = path.join(base, 'rollout.jsonl');
+  const run = (event, extra = {}) => runHook({
+    event, host: 'codex',
+    payload: { cwd: repoDir, session_id: 'cx-capture', transcript_path: rollout, ...extra },
+    homeDir, globalDir, cacheDir, fetchImpl: null,
+  });
+  const write = lines => fsp.writeFile(rollout, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+  const ts = '2026-11-22T07:00:00.000Z';
+  try {
+    const lines = [
+      { type: 'session_meta', payload: { session_id: 'cx-capture', cwd: repoDir } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'message', id: 'msg_dev', role: 'developer', content: [{ type: 'input_text', text: '系统提示' }] } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'message', id: 'msg_agents', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /x\n项目规范' }] } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'message', id: 'msg_u1', role: 'user', content: [{ type: 'input_text', text: '检查一下鉴权' }] } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'message', id: 'msg_a1', role: 'assistant', content: [{ type: 'output_text', text: '先看 Relay 入口。' }] } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'reasoning', summary: ['不该保存的推理'] } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'custom_tool_call', id: 'ctc_1', call_id: 'call_1', name: 'exec', input: 'tools.exec_command({cmd:"rg token packages/relay"})' } },
+      { type: 'response_item', timestamp: ts, payload: { type: 'custom_tool_call_output', id: 'ctco_1', call_id: 'call_1', output: [{ type: 'input_text', text: 'packages/relay/src/server.ts' }] } },
+      { type: 'event_msg', timestamp: ts, payload: { type: 'item_completed', item: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '重复内容' }] } } },
+    ];
+    await write(lines);
+    await run('UserPromptSubmit', { prompt: '检查一下鉴权' });
+    const stores = core.resolveStores({ homeDir, globalDir, cwd: repoDir });
+    const sessions = await core.listSessions(stores);
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].origin_agent, 'codex');
+    const record = await core.loadSession(stores, { session_key: sessions[0].session_key });
+    assert.deepEqual(record.messages.map(m => m.role), ['user', 'assistant', 'tool', 'tool']);
+    assert.equal(record.messages[0].text, '检查一下鉴权');
+    assert.match(record.messages[2].text, /\[调用 exec\]/);
+    assert.match(record.messages[3].text, /packages\/relay\/src\/server\.ts/);
+    const joined = record.messages.map(m => m.text).join('\n');
+    assert.doesNotMatch(joined, /AGENTS\.md|系统提示|重复内容|不该保存的推理/);
+
+    await run('UserPromptSubmit', { prompt: '检查一下鉴权' });
+    assert.equal((await core.loadSession(stores, { session_key: sessions[0].session_key })).messages.length, 4);
+
+    await write([...lines, { type: 'response_item', timestamp: ts, payload: { type: 'message', id: 'msg_a2', role: 'assistant', content: [{ type: 'output_text', text: '鉴权在 Bearer 校验里。' }] } }]);
+    await run('Stop', { stop_hook_active: true });
+    const afterStop = await core.loadSession(stores, { session_key: sessions[0].session_key });
+    assert.equal(afterStop.messages.length, 5);
+    assert.match(afterStop.messages.at(-1).text, /Bearer/);
+  } finally {
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+});
+
 test('cli setup: uninstall removes only memhub entries and keeps later user edits', async () => {
   const { base, homeDir } = await makeTempWorkspace();
   try {

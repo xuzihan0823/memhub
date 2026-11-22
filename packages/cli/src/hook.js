@@ -302,6 +302,72 @@ function inspectCodexTurnActivity({ transcriptPath, offset = 0, stores, turnStar
   return { memoryWritten, handoffTouched, wroteFromTranscript, touchedText: callArgs.join('\n'), endOffset };
 }
 
+function codexMessageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter(part => part && ['text', 'input_text', 'output_text'].includes(part.type))
+    .map(part => String(part.text || ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+const CODEX_INJECTED_PREFIXES = ['# AGENTS.md instructions for ', '<environment_context>', '<user_instructions>', '<app-context>', '<multi_agent', '<memory-'];
+
+function codexTranscriptMessages(transcriptPath) {
+  let raw;
+  try { raw = fs.readFileSync(transcriptPath, 'utf8'); } catch { return []; }
+  const messages = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    if (record.type !== 'response_item' || !record.payload) continue;
+    const payload = record.payload;
+    const timestamp = record.timestamp;
+    if (payload.type === 'message') {
+      if (payload.role !== 'user' && payload.role !== 'assistant') continue;
+      const text = codexMessageText(payload.content);
+      if (!text.trim()) continue;
+      if (payload.role === 'user' && CODEX_INJECTED_PREFIXES.some(prefix => text.trimStart().startsWith(prefix))) continue;
+      messages.push({ message_key: String(payload.id || `${record.ordinal}:message`), role: payload.role, content: payload.content, timestamp });
+      continue;
+    }
+    if (payload.type === 'custom_tool_call' || payload.type === 'function_call') {
+      const input = payload.input ?? payload.arguments;
+      if (!payload.name && input === undefined) continue;
+      const text = input === undefined ? '' : typeof input === 'string' ? input : JSON.stringify(input);
+      messages.push({
+        message_key: String(payload.id || payload.call_id),
+        role: 'tool', type: 'tool_call',
+        text: `[调用 ${payload.name || 'unknown'}]${text ? ` ${text}` : ''}`,
+        timestamp,
+      });
+      continue;
+    }
+    if (payload.type === 'custom_tool_call_output' || payload.type === 'function_call_output') {
+      const text = codexMessageText(payload.output);
+      if (!text.trim()) continue;
+      messages.push({
+        message_key: String(payload.id || payload.call_id),
+        role: 'tool', type: 'tool_result',
+        text, is_error: payload.status === 'failed',
+        timestamp,
+      });
+    }
+  }
+  return messages;
+}
+
+async function captureCodexSession(stores, payload) {
+  const transcriptPath = payload.transcript_path;
+  const sessionId = String(payload.session_id || payload.sessionId || '');
+  if (!transcriptPath || !sessionId || !core.sessionConfig(stores).enabled) return;
+  const messages = codexTranscriptMessages(transcriptPath);
+  if (!messages.length) return;
+  await core.captureSession(stores, { origin_agent: 'codex', source_session_id: sessionId, messages });
+}
+
 function contextOutput(eventName, text) {
   return JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, additionalContext: text } });
 }
@@ -314,6 +380,10 @@ async function runHook({ event, payload = {}, flags = {}, host = '', homeDir, gl
   const sessionId = String(payload.session_id || payload.sessionId || '');
   const file = cacheFileFor({ cacheDir: cacheDir || path.join(homeDir || os.homedir(), '.cache', 'memhub', 'sessions'), cwd, sessionId });
   const state = readState(file);
+
+  if (codex && (event === 'UserPromptSubmit' || event === 'Stop')) {
+    try { await captureCodexSession(stores, payload); } catch { /* session capture is best-effort */ }
+  }
 
   if (event === 'PreCompact') {
     state.compactPending = true;

@@ -10,10 +10,11 @@ const MEMHUB_MCP = { command: 'node', args: [MEMHUB_BIN, 'mcp'] };
 const CLAUDE_HOOK_EVENTS = [
   ['SessionStart', null],
   ['UserPromptSubmit', null],
-  ['PostToolUse', 'Edit|Write|MultiEdit|NotebookEdit|Read'],
+  ['PostToolUse', 'Edit|Write|MultiEdit|NotebookEdit|Read|mcp__memhub__memory_(propose|forget)'],
   ['PostToolUseFailure', null],
   ['PreCompact', null],
   ['Stop', null],
+  ['SessionEnd', null],
 ];
 const CODEX_START = '# >>> memhub-mcp >>>';
 const CODEX_END = '# <<< memhub-mcp <<<';

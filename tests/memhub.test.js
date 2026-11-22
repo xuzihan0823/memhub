@@ -700,6 +700,66 @@ test('hook: session boot, compact reset, tool-failure retrieval, and Stop handof
   }
 });
 
+test('hook: claude transcript capture on UserPromptSubmit, Stop and SessionEnd', async () => {
+  const { base, homeDir, globalDir, repoDir } = await makeTempWorkspace();
+  const cacheDir = path.join(base, 'cache');
+  const transcript = path.join(base, 'transcript.jsonl');
+  const run = (event, extra = {}) => runHook({
+    event,
+    payload: { cwd: repoDir, session_id: 'claude-s1', transcript_path: transcript, ...extra },
+    homeDir, globalDir, cacheDir, fetchImpl: null,
+  });
+  const writeLines = lines => fsp.writeFile(transcript, lines.map(line => JSON.stringify(line)).join('\n') + '\n');
+  try {
+    const userTurn = { type: 'user', uuid: 'u1', timestamp: '2026-11-22T01:00:00.000Z', message: { role: 'user', content: '检查 relay 的鉴权' } };
+    const assistantTurn = { type: 'assistant', uuid: 'a1', timestamp: '2026-11-22T01:00:05.000Z', message: { role: 'assistant', content: [
+      { type: 'thinking', thinking: '不该保存的推理' },
+      { type: 'text', text: '先看 relay 的鉴权入口。' },
+      { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rg token packages/relay' } },
+    ] } };
+    await writeLines([
+      userTurn,
+      assistantTurn,
+      { type: 'user', uuid: 'r1', timestamp: '2026-11-22T01:00:06.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'packages/relay/src/server.ts' }] }] } },
+      { type: 'user', uuid: 'meta1', isMeta: true, message: { role: 'user', content: '注入的技能说明' } },
+      { type: 'assistant', uuid: 'side1', isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: '子代理输出' }] } },
+      { type: 'queue-operation', operation: 'enqueue', content: '排队项' },
+    ]);
+
+    await run('UserPromptSubmit', { prompt: '检查 relay 的鉴权' });
+    const stores = core.resolveStores({ homeDir, globalDir, cwd: repoDir });
+    const sessions = await core.listSessions(stores);
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].origin_agent, 'claude-code');
+    const record = await core.loadSession(stores, { session_key: sessions[0].session_key });
+    assert.deepEqual(record.messages.map(m => m.role), ['user', 'assistant', 'tool', 'tool']);
+    assert.equal(record.messages[0].text, '检查 relay 的鉴权');
+    assert.match(record.messages[2].text, /\[调用 Bash\]/);
+    assert.match(record.messages[3].text, /工具结果/);
+    assert.match(record.messages[3].text, /packages\/relay\/src\/server\.ts/);
+    const joined = record.messages.map(m => m.text).join('\n');
+    assert.doesNotMatch(joined, /不该保存的推理|注入的技能说明|子代理输出|排队项/);
+
+    await run('UserPromptSubmit', { prompt: '检查 relay 的鉴权' });
+    assert.equal((await core.loadSession(stores, { session_key: sessions[0].session_key })).messages.length, 4);
+
+    await writeLines([userTurn, assistantTurn,
+      { type: 'user', uuid: 'r1', timestamp: '2026-11-22T01:00:06.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'packages/relay/src/server.ts' }] }] } },
+      { type: 'assistant', uuid: 'a2', timestamp: '2026-11-22T01:00:12.000Z', message: { role: 'assistant', content: [{ type: 'text', text: '鉴权在 Bearer token 校验里。' }] } },
+    ]);
+    await run('Stop');
+    const afterStop = await core.loadSession(stores, { session_key: sessions[0].session_key });
+    assert.equal(afterStop.messages.length, 5);
+    assert.match(afterStop.messages.at(-1).text, /Bearer token/);
+
+    await fsp.appendFile(transcript, `${JSON.stringify({ type: 'user', uuid: 'u2', timestamp: '2026-11-22T01:01:00.000Z', message: { role: 'user', content: '再看测试' } })}\n`);
+    await run('SessionEnd', { reason: 'other' });
+    assert.equal((await core.loadSession(stores, { session_key: sessions[0].session_key })).messages.length, 6);
+  } finally {
+    await fsp.rm(base, { recursive: true, force: true });
+  }
+});
+
 test('cli setup: uninstall removes only memhub entries and keeps later user edits', async () => {
   const { base, homeDir } = await makeTempWorkspace();
   try {
@@ -716,7 +776,8 @@ test('cli setup: uninstall removes only memhub entries and keeps later user edit
     const installed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     assert.equal(installed.hooks.Stop.length, 2);
     assert.equal(installed.hooks.PostToolUseFailure.length, 1);
-    assert.equal(installed.hooks.SessionEnd, undefined);
+    assert.equal(installed.hooks.SessionEnd.length, 1);
+    assert.match(installed.hooks.SessionEnd[0].hooks[0].command, /hook claude-code --event SessionEnd/);
 
     installed.theme = 'dark';
     fs.writeFileSync(settingsPath, JSON.stringify(installed));

@@ -372,6 +372,37 @@ function contextOutput(eventName, text) {
   return JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, additionalContext: text } });
 }
 
+function claudeTranscriptMessages(transcriptPath) {
+  let raw;
+  try { raw = fs.readFileSync(transcriptPath, 'utf8'); } catch { return []; }
+  const messages = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    if (record.isMeta || record.isSidechain || !record.uuid) continue;
+    const message = record.message;
+    if (!message || !['user', 'assistant'].includes(message.role)) continue;
+    const content = message.content;
+    if (typeof content === 'string' ? !content.trim() : !Array.isArray(content) || !content.length) continue;
+    const text = typeof content === 'string'
+      ? content
+      : content.filter(part => part?.type === 'text').map(part => part.text || '').join('\n');
+    if (text.trim() === '[Request interrupted by user]') continue;
+    messages.push({ message_key: record.uuid, role: message.role, content, timestamp: record.timestamp });
+  }
+  return messages;
+}
+
+async function captureClaudeSession(stores, payload) {
+  const transcriptPath = payload.transcript_path;
+  const sessionId = String(payload.session_id || payload.sessionId || '');
+  if (!transcriptPath || !sessionId || !core.sessionConfig(stores).enabled) return;
+  const messages = claudeTranscriptMessages(transcriptPath);
+  if (!messages.length) return;
+  await core.captureSession(stores, { origin_agent: 'claude-code', source_session_id: sessionId, messages });
+}
+
 async function runHook({ event, payload = {}, flags = {}, host = '', homeDir, globalDir, cacheDir, fetchImpl } = {}) {
   const cwd = payload.cwd || flags.cwd || process.cwd();
   const stores = core.resolveStores({ cwd, homeDir, globalDir });
@@ -381,8 +412,12 @@ async function runHook({ event, payload = {}, flags = {}, host = '', homeDir, gl
   const file = cacheFileFor({ cacheDir: cacheDir || path.join(homeDir || os.homedir(), '.cache', 'memhub', 'sessions'), cwd, sessionId });
   const state = readState(file);
 
-  if (codex && (event === 'UserPromptSubmit' || event === 'Stop')) {
-    try { await captureCodexSession(stores, payload); } catch { /* session capture is best-effort */ }
+  if (codex) {
+    if (event === 'UserPromptSubmit' || event === 'Stop') {
+      try { await captureCodexSession(stores, payload); } catch { /* session capture is best-effort */ }
+    }
+  } else if (event === 'UserPromptSubmit' || event === 'Stop' || event === 'SessionEnd') {
+    try { await captureClaudeSession(stores, payload); } catch { /* session capture is best-effort */ }
   }
 
   if (event === 'PreCompact') {

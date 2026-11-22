@@ -42,7 +42,7 @@
 - [ ] 在真实 PI-Desktop 安装包后验证：记录宿主版本，A 发出一句可识别的测试话语并等本轮结束，保持 A 打开，新建 B，核对 A 的保存序号、B 的 `restored_from` 和实际注入内容。再验证相同短句、多轮完整历史、中断和并行窗口。
 - [ ] 核实真实 PI 消息 ID、时间戳和子代理标识。若宿主只提供无 ID、无时间戳的增量消息，当前内容标识无法完全区分重复的相同文本；不能据此宣称无遗漏。
 - [ ] 在真实配置的摘要通道验证超时与错误状态，以及真实宿主后台任务取消后的补偿；基础原文恢复无需该通道。
-- [ ] Claude Code：增加完整 transcript 标准化采集（不能复用长期复盘的截断输入），接通 `UserPromptSubmit` / `Stop` / `SessionEnd`，执行 PI → Claude → PI 双向自动续聊。
+- [x] Claude Code：已接通 `UserPromptSubmit` / `Stop` / `SessionEnd`，从 Hook 的 `transcript_path` 读取完整 transcript，过滤 `isMeta`、`isSidechain`、thinking 和中断提示后以 `claude-code` 来源写入会话记录。验证：Hook 集成测试覆盖三个事件、重复事件去重和排除项；另用本地真实 Claude transcript（787 行）试采，得到 271 条消息（user 14 / assistant 12 / tool 245），未出现 thinking 或中断提示。`SessionStart` 自动注入上一会话尚未实现，PI → Claude → PI 双向自动续聊未验收。
 - [x] Codex：Hooks + MCP 已接入；2026-11-22 增加 rollout 会话采集，`UserPromptSubmit` / `Stop` 保留 user/assistant 与工具记录，过滤 developer、AGENTS.md/环境注入、reasoning 和 `item_completed` 重复项，以 `codex` 来源按记录 ID 去重。验证：49 项测试（48 通过、1 跳过）；真实 rollout 试采 446 条（user 8 / assistant 25 / tool 413），注入内容未泄露。桌面端未单独验收。
 - [ ] Codex：建立独立原生插件目录和 Skill；使用隔离的 `CODEX_HOME` 验证 CLI Hook 信任与 transcript 缺口；桌面端另测，不把 CLI 支持外推到桌面。
 - [ ] Cursor / Pi CLI / DSH：当前仅有 MCP 主动会话接口或文件兼容，自动采集能力需按实际宿主接口核实。既有历史导入需明确操作，不自动批量执行。

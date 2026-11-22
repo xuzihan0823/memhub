@@ -71,6 +71,13 @@ function detectAgents(homeDir = os.homedir(), env = process.env) {
       kind: 'plugin',
     },
     {
+      id: 'antigravity',
+      name: 'Antigravity',
+      dir: path.join(homeDir, '.gemini', 'antigravity'),
+      configPath: path.join(homeDir, '.gemini', 'settings.json'),
+      kind: 'mcp',
+    },
+    {
       id: 'dsh',
       name: 'DeepSeek Harness (DSH)',
       dir: path.join(homeDir, '.dsh'),
@@ -253,6 +260,10 @@ async function installForAgent(agentId, { homeDir = os.homedir(), dryRun = false
     return [await patchJsonFile(path.join(homeDir, '.pi', 'agent', 'mcp.json'), addMcpServer, dryRun, 'add mcpServers.memhub')];
   }
 
+  if (agentId === 'antigravity') {
+    return [await patchJsonFile(path.join(homeDir, '.gemini', 'settings.json'), addMcpServer, dryRun, 'add mcpServers.memhub')];
+  }
+
   if (agentId === 'pi-desktop') {
     const srcPlugin = path.resolve(__dirname, '../../../adapters/pi-desktop');
     const srcCore = path.resolve(__dirname, '../../core/src');
@@ -287,6 +298,7 @@ async function uninstallFromHome(homeDir = os.homedir(), env = process.env) {
     path.join(homeDir, '.claude.json'),
     path.join(homeDir, '.cursor', 'mcp.json'),
     path.join(homeDir, '.pi', 'agent', 'mcp.json'),
+    path.join(homeDir, '.gemini', 'settings.json'),
   ]) {
     if (await unpatchJsonFile(mcpFile, removeMcpServer)) restored.push(mcpFile);
   }

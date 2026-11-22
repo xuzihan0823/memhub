@@ -52,7 +52,8 @@ MemHub 不额外调用复盘模型，也不在聊天界面额外插入自检气�
 
 - **Claude Code**：`UserPromptSubmit` 在达到步数间隔或 `PreCompact` 压缩后注入 `<memory-nudge>`；`Stop` 仅在本轮改过文件却未更新交接单时提醒，普通聊天不再拦截。
 - **PI-Desktop**：插件在 `before_provider_request` 中达到步数间隔或 `session_compact` 后注入 `<memory-nudge>`；主动调用 `propose` / `forget` 会重置计数，`<memory-nudge>` 不会写入会话记录。
-- **Codex / Cursor / Pi CLI**：当前没有接入 Hook，仍依赖 Agent 主动调用 `memory_propose`。
+- **Codex**（CLI 0.162+，需开启 `hooks` 功能）：与 Claude Code 同一套 Hook 逻辑，`UserPromptSubmit` 按间隔或 `PreCompact` 后注入 `<memory-nudge>`；`apply_patch` 改过文件却未更新交接单时由 `Stop` 提醒。`UserPromptSubmit` 和 `Stop` 还会从 rollout 采集会话记录。
+- **Cursor / Pi CLI**：当前没有接入 Hook，仍依赖 Agent 主动调用 `memory_propose`。
 
 默认开启；在全局 `config.json` 中设置 `"selfCheck": { "enabled": false }`，或设置 `MEMHUB_SELF_CHECK=0` 即可关闭。
 
@@ -60,6 +61,8 @@ MemHub 不额外调用复盘模型，也不在聊天界面额外插入自检气�
 
 PI-Desktop 在请求前保存可取得的消息，在 `agent_end` 等待本轮基础落盘，`session_shutdown` 补存；保存不依赖任何模型。新会话启动时恢复同一工作区最近的其他主会话，注入独立的 `<memory-session>` 块，标明来源 Agent、时间、序号和摘要覆盖范围，并将来源固定到本次会话。后台摘要未完成或失败时仍能读取已保存原话。此自动流程已通过扩展事件测试，真实桌面端双窗口验收仍待执行。
 插件实现入口与 bundled core 使用版本化路径（当前 `extension-0.3.6.js`、`core/0.3.6/src/`）：PI 0.22.0 会按入口路径缓存旧模块，同路径重装后仍会运行旧代码。测试包含直接使用 PI 0.22.0 加载器的缓存复现、保存/恢复，以及隐形 `<memory-nudge>` 注入；完整桌面 UI 验收仍待安装新版后执行。
+
+Codex 的 `UserPromptSubmit` 和 `Stop` Hook 会读取完整 rollout，保留 user/assistant 消息和工具调用/结果，过滤 developer 角色、AGENTS.md 与环境注入、reasoning 和 `item_completed` 重复项，以 `origin_agent: codex` 写入当前项目；重复事件按记录 ID 去重。Codex 侧目前只自动保存，尚未在 `SessionStart` 自动注入上一会话。
 
 会话日志不进入长期目录、搜索或 Inbox；在 A 中讨论 B 的对话仍保存到 A。B 的当前阶段继续由 Agent 通过 `cwd` 指向 B 的交接工具维护。既有聊天不会自动批量导入。
 
@@ -81,7 +84,8 @@ PI 工具为 `session_capture` / `session_restore` / `session_list` / `session_l
 
 - **PI-Desktop 插件**（`adapters/pi-desktop/`）：进程内读写记忆库，不需要守护进程；提供启动目录、每轮与工具错误检索、会话保存与恢复，以及 4 个长期记忆工具和 5 个会话工具。
 - **Claude Code**：`SessionStart` / `UserPromptSubmit` / `PostToolUse` / `PostToolUseFailure` / `Stop` 五个 Hook + MCP。`Stop` Hook 负责每轮结束自检（见上文）。旧版本注册过的 `SessionEnd` Hook 不再需要，重新运行 `memhub init --agents claude` 会自动清理。
-- **Codex / Cursor / Pi CLI**：MCP（`memhub mcp`）+ `adapters/cursor-codex/SKILL.md` 规则。没有 Hook，只能靠 Agent 主动调用。安装 Codex 时会遵循 `CODEX_HOME` 环境变量。
+- **Codex**：`$CODEX_HOME/hooks.json` 中的 `SessionStart` / `UserPromptSubmit` / `PostToolUse` / `PreCompact` / `Stop` 五个 Hook + MCP + `adapters/cursor-codex/SKILL.md` 规则。安装时按 Codex 的 Hook 信任算法在 `config.toml` 的标记块内写入 `hooks.state.*.trusted_hash`，无需再到 `/hooks` 手动审批；改动 `hooks.json` 里 MemHub 的条目后重新运行 `memhub init --agents codex` 即可重新信任。安装遵循 `CODEX_HOME` 环境变量。
+- **Cursor / Pi CLI**：MCP（`memhub mcp`）+ `adapters/cursor-codex/SKILL.md` 规则。没有 Hook，只能靠 Agent 主动调用。
 - **纯文件兜底**：自描述的 `MEMORY.md` 与自动维护的 `index.md`。
 
 MCP 提供原有的 `memory_boot` / `memory_search` / `memory_load` / `memory_propose` / `memory_forget` 和 5 个独立的 `memory_session_*` 工具。`memory_boot` 传 `source_session_id` 与 `origin_agent` 时复用统一会话恢复。`memory_propose` 默认直接写入（同标题替代旧结论，同 `task` 更新交接单），传 `requireReview: true` 时进入 Inbox 待审批；物理删除必须传 `confirm: true`。
